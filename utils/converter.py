@@ -442,6 +442,37 @@ def clients_missing_id(df: pd.DataFrame, clients_dict: dict, clients_id: dict) -
     return [tuple(v) for v in out.values()]
 
 
+def validate_allocation_numbers(df: pd.DataFrame) -> list:
+    """בדיקת מספרי הקצאה שכבר מולאו בקובץ (לנה 02/12/2026: «צריך לוודא שממיר יודע לבדוק שמספרי הקצאה … שלא יהיה טעות»).
+    מספר הקצאה של רשות המסים = בדיוק 9 ספרות (gov.il, אומת 02/12/2026).
+    מחזיר רשימת בעיות [(חשבונית, לקוח, מה לא תקין)]: לא 9 ספרות · אותו מספר בשתי חשבוניות שונות."""
+    idx, _ = resolve_layout(df)
+    if "alloc_no" not in idx:
+        return []
+    problems, seen = [], {}
+    for i in range(1, len(df)):
+        row = df.iloc[i]
+        def cell(k):
+            j = idx.get(k)
+            return row.iloc[j] if (j is not None and j < len(row)) else None
+        if not hasattr(cell("date"), "month"):
+            continue
+        raw = cell("alloc_no")
+        if raw is None or (not isinstance(raw, str) and pd.isna(raw)):
+            continue
+        txt = _clean_text(raw)
+        if not txt:
+            continue
+        inv = _clean_text(cell("invoice"))
+        client = str(cell("client")).strip()
+        if not (txt.isdigit() and len(txt) == 9):
+            problems.append((inv, client, f"מספר הקצאה «{txt}» אינו 9 ספרות"))
+        elif txt in seen and seen[txt] != inv:
+            problems.append((inv, client, f"מספר הקצאה {txt} כבר הופיע בחשבונית {seen[txt]}"))
+        seen.setdefault(txt, inv)
+    return problems
+
+
 def create_allocation_report(allocation_rows: list, missing_ids: list = None) -> io.BytesIO:
     """קובץ Excel לשליחה ללקוחה — השלמת ת.ז ומספרי הקצאה.
     missing_ids (אופציונלי): גיליון שני «חוסר ת.ז» — לקוחות בלי ת.ז."""

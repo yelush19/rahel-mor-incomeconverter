@@ -92,7 +92,7 @@ from utils.db import (
 )
 from utils.converter import (convert_income_file, create_excel_output, create_allocation_report,
                              detect_month_label, new_client_candidates, create_new_accounts_excel,
-                             clients_missing_id)
+                             clients_missing_id, validate_allocation_numbers)
 
 with st.sidebar:
     st.markdown("""
@@ -224,6 +224,12 @@ if page == "עיבוד":
                 c2.metric("קבלות",    len(receipt_rows))
                 c3.metric("חודש",     month_label)
 
+                _bad_alloc = validate_allocation_numbers(df)
+                if _bad_alloc:
+                    st.error(f"⛔ {len(_bad_alloc)} מספרי הקצאה לא תקינים — הייבוא לא מוצע להורדה עד תיקון הקובץ:")
+                    for _inv, _cl, _why in _bad_alloc:
+                        st.write(f"חשבונית {_inv} · {_cl} — {_why}")
+                    continue
                 excel_data = create_excel_output(invoice_rows, receipt_rows, month_label)
                 st.download_button(
                     label=f"⬇️ הורד ייבוא — {month_label}",
