@@ -91,7 +91,8 @@ from utils.db import (
     import_clients_from_df, get_account_columns, add_account_column,
 )
 from utils.converter import (convert_income_file, create_excel_output, create_allocation_report,
-                             detect_month_label, new_client_candidates, create_new_accounts_excel)
+                             detect_month_label, new_client_candidates, create_new_accounts_excel,
+                             clients_missing_id)
 
 with st.sidebar:
     st.markdown("""
@@ -178,7 +179,7 @@ if page == "עיבוד":
         if all_unmatched:
             st.error(f"⚠️ {len(all_unmatched)} לקוחות לא נמצאו — הזיני מספר חשבון")
             next_acct = get_next_account_number()
-            # ת.ז מהקובץ (עמודת «מספק עסק»). חסרה ⇒ ⛔ לא פותחים חשבון (לנה 10/11/2026)
+            # ת.ז מהקובץ (עמודת «מספק עסק»). חסרה ⇒ החשבון נפתח בכל זאת, ת.ז ריקה (לנה 02/12/2026)
             file_ids = {}
             for _n, _df in dfs:
                 for _name in all_unmatched:
@@ -193,16 +194,13 @@ if page == "עיבוד":
                     if tid:
                         st.caption(f"ת.ז / ח.פ מהקובץ: {tid}")
                     else:
-                        st.error("אין ת.ז בקובץ ללקוח הזה — לא ניתן לפתוח חשבון עד שתוזן ת.ז")
+                        st.caption("אין ת.ז בקובץ — אפשר לפתוח חשבון; ה-ת.ז תופיע בדוח ההקצאה להשלמה")
                     id_in = st.text_input("ת.ז / ח.פ", value=tid, key=f"id_{client_name}")
                     acct = st.number_input("מספר חשבון", min_value=3000, max_value=3999,
                                            step=1, value=next_acct + i)
                     if st.form_submit_button("💾 שמור"):
-                        if not id_in.strip():
-                            st.error("חובה ת.ז / ח.פ")
-                        else:
-                            add_client(client_name, int(acct), id_in.strip())
-                            st.rerun()
+                        add_client(client_name, int(acct), id_in.strip())
+                        st.rerun()
 
         if not all_unmatched and not all_unknown_cols:
             clients_dict = get_all_clients()
@@ -210,6 +208,7 @@ if page == "עיבוד":
             clients_full = get_clients_full()
             clients_id   = {r["name"]: r.get("id_number", "") for r in clients_full}
             all_allocation = []
+            all_missing_id = []
 
             for fname, df in dfs:
                 month_label = detect_month_label(fname, df)
@@ -217,6 +216,7 @@ if page == "עיבוד":
                     df, clients_dict, extra_cols, clients_id
                 )
                 all_allocation.extend(allocation_rows)
+                all_missing_id.extend(clients_missing_id(df, clients_dict, clients_id))
 
                 st.divider()
                 c1, c2, c3 = st.columns(3)
@@ -233,10 +233,10 @@ if page == "עיבוד":
                     use_container_width=True, type="primary", key=f"dl_{month_label}",
                 )
 
-            if all_allocation:
+            if all_allocation or all_missing_id:
                 st.divider()
                 st.warning(f"⚠️ נמצאו **{len(all_allocation)}** חשבוניות הדורשות מספר הקצאה")
-                alloc_data = create_allocation_report(all_allocation)
+                alloc_data = create_allocation_report(all_allocation, all_missing_id)
                 st.download_button(
                     label="📋 הורד דוח הקצאה למילוי",
                     data=alloc_data,

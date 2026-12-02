@@ -53,9 +53,11 @@ def _clean_text(val) -> str:
 
 
 def new_client_candidates(df: pd.DataFrame, names) -> list:
-    """לכל שם לקוח חדש: (שם, ת.ז מהקובץ). חסרה ת.ז ⇒ ValueError — ⛔ פותחים חשבון בלי ת.ז (לנה 10/11/2026)."""
+    """לכל שם לקוח חדש: (שם, ת.ז מהקובץ). חסרה ת.ז ⇒ ת.ז ריקה, והחשבון נפתח בכל זאת.
+    לנה 02/12/2026, מילה במילה: «ניתן לפתוח חשבון, אחרת אין איך לקלוט, על כן הממיר עבד ככה מהתחלה».
+    (תוקן: הוראה קודמת שייחסה ללנה איסור «בלי ת.ז» — היא אמרה שלא היא אמרה אותה.) ת.ז חסרה ⇒ בדוח ההקצאה."""
     idx, _ = resolve_layout(df)
-    out, missing = [], []
+    out = []
     for name in names:
         tid = ""
         for i in range(1, len(df)):
@@ -64,12 +66,7 @@ def new_client_candidates(df: pd.DataFrame, names) -> list:
                 tid = _clean_text(row.iloc[idx["file_id"]]) if "file_id" in idx else ""
                 if tid:
                     break
-        if tid:
-            out.append((name, tid))
-        else:
-            missing.append(name)
-    if missing:
-        raise ValueError("ללקוחות חדשים אלה אין ת.ז בקובץ — לא נפתח חשבון: " + " · ".join(missing))
+        out.append((name, tid))
     return out
 
 
@@ -231,7 +228,7 @@ def convert_income_file(df: pd.DataFrame, clients_dict: dict, extra_columns: dic
             # לקוח חדש שאין לו חשבון היה נעלם מכל הפלטים, ולכן גם לא יצא דוח לשליחה אליה
             # (נמדד על קובץ 11.2026: 4 לקוחות · 8 שורות · 71,050 ₪ נשארו בחוץ בשקט).
             # ⇒ השורה נכנסת לדוח ההקצאה עם ת"ז מהקובץ (ריקה כשחסרה), כדי שהלקוחה תשלים.
-            # ⛔ נפתח חשבון בלי ת"ז — הכלל של לנה מ-10/11/2026 נשמר ב-new_client_candidates.
+            # (חשבון נפתח גם בלי ת"ז — לנה 02/12/2026; כאן רק לקוח שעדיין אין לו חשבון.)
             allocation_rows.append([
                 invoice_num, txn_date_obj, client_name,
                 _clean_text(_cell(row, "file_id")),
@@ -417,8 +414,37 @@ def create_excel_output(invoice_rows, receipt_rows, month_label: str) -> io.Byte
     return output
 
 
-def create_allocation_report(allocation_rows: list) -> io.BytesIO:
-    """קובץ Excel לשליחה ללקוחה — השלמת ת.ז ומספרי הקצאה"""
+def clients_missing_id(df: pd.DataFrame, clients_dict: dict, clients_id: dict) -> list:
+    """לקוחות שמופיעים בקובץ וחסרה להם ת.ז במסד (ובקובץ): [(שם, חשבון, מס' חשבוניות, סכום לפני מע"מ)].
+    לנה 02/12/2026: «דוח מספרי הקצאה וחוסר ת"ז» — הדוח כולל את שניהם."""
+    from utils.matcher import flexible_match
+    idx, _ = resolve_layout(df)
+    out = {}
+    for i in range(1, len(df)):
+        row = df.iloc[i]
+        def cell(k):
+            j = idx.get(k)
+            return row.iloc[j] if (j is not None and j < len(row)) else None
+        name = str(cell("client")).strip() if cell("client") is not None else ""
+        if not name or name in ("nan", "לקוח") or not hasattr(cell("date"), "month"):
+            continue
+        account, _r, matched = flexible_match(name, clients_dict)
+        if account is None:
+            continue
+        tid = (clients_id or {}).get(name) or (clients_id or {}).get(matched) or ""
+        if not tid and "file_id" in idx:
+            tid = _clean_text(cell("file_id"))
+        if tid:
+            continue
+        d = out.setdefault(name, [name, account, 0, 0.0])
+        d[2] += 1
+        d[3] = round(d[3] + _clean(cell("fee")) + _clean(cell("notary")), 2)
+    return [tuple(v) for v in out.values()]
+
+
+def create_allocation_report(allocation_rows: list, missing_ids: list = None) -> io.BytesIO:
+    """קובץ Excel לשליחה ללקוחה — השלמת ת.ז ומספרי הקצאה.
+    missing_ids (אופציונלי): גיליון שני «חוסר ת.ז» — לקוחות בלי ת.ז."""
     wb = Workbook()
     ws = wb.active
     ws.title = "דוח הקצאה"
@@ -454,6 +480,20 @@ def create_allocation_report(allocation_rows: list) -> io.BytesIO:
                 cell.fill = PatternFill("solid", fgColor="FFF2CC")  # צהוב = ריק למילוי
             elif c_idx == 6:
                 cell.fill = PatternFill("solid", fgColor="FFF2CC")  # צהוב = ריק למילוי
+
+    if missing_ids:
+        ws2 = wb.create_sheet("חוסר ת.ז")
+        ws2.sheet_view.rightToLeft = True
+        ws2.append(["שם לקוח", "מספר חשבון", "חשבוניות בחודש", 'סכום לפני מע"מ', "ת.ז / מס.ע.מ"])
+        for cell in ws2[1]:
+            cell.fill = PatternFill("solid", fgColor="1E4D2B")
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.alignment = Alignment(horizontal="center")
+        for r in missing_ids:
+            ws2.append(list(r) + [""])
+            ws2.cell(row=ws2.max_row, column=5).fill = PatternFill("solid", fgColor="FFF2CC")
+        for c, w in zip("ABCDE", (28, 12, 14, 16, 16)):
+            ws2.column_dimensions[c].width = w
 
     output = io.BytesIO()
     wb.save(output)
