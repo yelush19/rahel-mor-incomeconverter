@@ -227,6 +227,16 @@ def convert_income_file(df: pd.DataFrame, clients_dict: dict, extra_columns: dic
         if account is None:
             if client_name not in unmatched:
                 unmatched.append(client_name)
+            # לנה 02/12/2026, מילה במילה: «זה צריך לצאת בדוח מספרי הקצאה וחוסר ת"ז של ממיר».
+            # לקוח חדש שאין לו חשבון היה נעלם מכל הפלטים, ולכן גם לא יצא דוח לשליחה אליה
+            # (נמדד על קובץ 11.2026: 4 לקוחות · 8 שורות · 71,050 ₪ נשארו בחוץ בשקט).
+            # ⇒ השורה נכנסת לדוח ההקצאה עם ת"ז מהקובץ (ריקה כשחסרה), כדי שהלקוחה תשלים.
+            # ⛔ נפתח חשבון בלי ת"ז — הכלל של לנה מ-10/11/2026 נשמר ב-new_client_candidates.
+            allocation_rows.append([
+                invoice_num, txn_date_obj, client_name,
+                _clean_text(_cell(row, "file_id")),
+                round(fee + notary, 2), "",
+            ])
             continue
 
         alloc_in_file = _clean_text(_cell(row, "alloc_no"))
